@@ -1,0 +1,56 @@
+.{
+    .name = .esp,
+    .version = "0.0.0",
+    .minimum_zig_version = "0.17.0",
+    .fingerprint = 0xe54a8bd02a0d87cd,
+    .dependencies = .{
+        .microzig = .{
+            .url = "https://github.com/ZigEmbeddedGroup/microzig/releases/download/0.17.46/microzig.tar.gz",
+            .hash = "microzig-0.17.46-D20YSRrLAACFrLaVCdorBBY3-16uIX0z_cCPaWLc5CiN",
+        },
+        .lwip = .{
+            .url = "https://github.com/ZigEmbeddedGroup/microzig/releases/download/0.17.46/lwip.tar.gz",
+            .hash = "lwip-0.1.0-rev7UscVAADIq5bOhB-n0MbaLDe18YnW3AZc4e0HWr-y",
+        },
+        .foundation_libc = .{
+            .url = "https://github.com/ZigEmbeddedGroup/microzig/releases/download/0.17.46/foundationlibc.tar.gz",
+            .hash = "foundationlibc-0.0.0-LAEuPOujAACdaJ4Ko3TPWNRo_h5gKB0jYEH7fA-2CPvk",
+        },
+        // esptool for each host, fetched the first time it runs.
+        .@"linux-aarch64" = .{
+            .url = "https://github.com/espressif/esptool/releases/download/v5.7.0/esptool-v5.7.0-linux-aarch64.tar.gz",
+            .hash = "N-V-__8AAG-hWgS3ZQzv3zRHzy2B8QWYGok7Hrrzg1k0RDLp",
+            .lazy = true,
+        },
+        .@"linux-amd64" = .{
+            .url = "https://github.com/espressif/esptool/releases/download/v5.7.0/esptool-v5.7.0-linux-amd64.tar.gz",
+            .hash = "N-V-__8AAA_YygSi68k4tRZCud2aAznumWLoYkgll096rMNX",
+            .lazy = true,
+        },
+        .@"linux-armv7" = .{
+            .url = "https://github.com/espressif/esptool/releases/download/v5.7.0/esptool-v5.7.0-linux-armv7.tar.gz",
+            .hash = "N-V-__8AAPcL8ANKfdq82m8PiQauuGTSr_48yZ6802Q1MeMG",
+            .lazy = true,
+        },
+        .@"macos-amd64" = .{
+            .url = "https://github.com/espressif/esptool/releases/download/v5.7.0/esptool-v5.7.0-macos-amd64.tar.gz",
+            .hash = "N-V-__8AAD_bvQNC1KgQwOo-k1lqMZABn_KA7WGCTAIoi7te",
+            .lazy = true,
+        },
+        .@"macos-arm64" = .{
+            .url = "https://github.com/espressif/esptool/releases/download/v5.7.0/esptool-v5.7.0-macos-arm64.tar.gz",
+            .hash = "N-V-__8AAC_3ygNB8RMTGwFkcxy2KWXxdmJ9O7nFHXlln-8m",
+            .lazy = true,
+        },
+        .@"windows-amd64" = .{
+            .url = "https://github.com/espressif/esptool/releases/download/v5.7.0/esptool-v5.7.0-windows-amd64.zip",
+            .hash = "N-V-__8AAGPq8APssOgXbHlzYTC3n-vg-Q0ddRfqeqqF1FnY",
+            .lazy = true,
+        },
+        .littlefs = .{
+            .url = "https://github.com/littlefs-project/littlefs/archive/refs/tags/v2.11.3.tar.gz",
+            .hash = "N-V-__8AAL_wHAAr0G952D23V6mz6N9h9g2R4kNtDZQlU-2O",
+        },
+    },
+    .paths = .{ "build.zig", "build.zig.zon", "build", "ld", "src", "README.md" },
+}
