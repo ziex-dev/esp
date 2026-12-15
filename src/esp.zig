@@ -1,14 +1,24 @@
 const std = @import("std");
 const microzig = @import("microzig");
-const rtos = microzig.hal.rtos;
-
 const fs = @import("Runtime/fs.zig");
 
+pub const ClockDevice = @import("ClockDevice.zig");
+pub const Heap = @import("Heap.zig");
+pub const Info = @import("Info.zig");
 pub const Runtime = @import("Runtime.zig");
+pub const chip = @import("chip.zig");
+pub const gpio = @import("gpio.zig");
+pub const i2c = @import("i2c.zig");
 pub const net = @import("net.zig");
-pub const stats = @import("stats.zig");
+pub const pwm = @import("pwm.zig");
+pub const sensor = @import("sensor.zig");
+pub const usage = @import("usage.zig");
 
+pub const hal = microzig.hal;
+pub const drivers = microzig.drivers;
 pub const qemu = @import("config").qemu;
+
+const rtos = microzig.hal.rtos;
 
 /// Set with `pub const esp_options: esp.Options` in the app's root file.
 pub const Options = struct {
@@ -25,38 +35,38 @@ pub const Options = struct {
     max_files: u8 = 4,
     max_dirs: u8 = 4,
     /// How long a peer may stall halfway through a request or message.
-    read_timeout_ms: ?u32 = 2000,
-    write_timeout_ms: ?u32 = 5000,
+    read_timeout: ?std.Io.Duration = .fromSeconds(2),
+    write_timeout: ?std.Io.Duration = .fromSeconds(5),
 };
 
 pub const options: Options = if (@hasDecl(@import("root"), "esp_options")) @import("root").esp_options else .{};
 
 pub const clock: microzig.hal.clocks.Config = .init_comptime(options.cpu_freq);
 
-pub var heap: microzig.Allocator = undefined;
+pub var heap: Heap = undefined;
 pub const allocator: std.mem.Allocator = heap.allocator();
 pub const io: std.Io = runtime.io();
 
 var runtime: Runtime = undefined;
 
 pub fn boot() !void {
-    heap = try .init_with_heap(options.main_stack_size);
-    try net.init(allocator);
+    heap = try .init(options.main_stack_size);
     runtime = .init(allocator);
-    stats.init();
+    try net.init(allocator, io);
     if (options.fs_size == 0) return;
-    if (stats.flash().used > options.fs_offset) {
+    if (usage.flash().used > options.fs_offset) {
         std.log.err("fs: not mounted, the firmware reaches its region at 0x{x}", .{options.fs_offset});
     } else fs.mount() catch |err| std.log.err("fs: {t}", .{err});
+}
+
+/// The chip's MAC address, clock, flash size and why it last reset.
+pub fn info() Info {
+    return .read();
 }
 
 pub fn restart() noreturn {
     microzig.chip.peripherals.RTC_CNTL.OPTIONS0.modify(.{ .SW_SYS_RST = 1 });
     while (true) {}
-}
-
-pub fn micros() u64 {
-    return microzig.hal.time.get_time_since_boot().to_us();
 }
 
 /// An RTOS task, spawned like a `std.Thread`. Prefer `std.Io`'s `concurrent`; spawn

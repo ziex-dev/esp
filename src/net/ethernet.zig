@@ -1,12 +1,14 @@
 //! The OpenCores Ethernet MAC that Espressif's QEMU emulates in place of Wi-Fi, on its
 //! user-mode network: behind NAT, with DHCP. Received frames are polled.
 const std = @import("std");
+const Io = std.Io;
 const rtos = @import("microzig").hal.rtos;
 
 const Interface = @import("Interface.zig");
+const chip = @import("../chip.zig");
 
-const registers: *volatile [21]u32 = @ptrFromInt(0x600CD000);
-const descriptors: *volatile [128]Descriptor = @ptrFromInt(0x600CD400);
+const registers: *volatile [21]u32 = @ptrFromInt(chip.qemu_ethernet_base);
+const descriptors: *volatile [128]Descriptor = @ptrFromInt(chip.qemu_ethernet_base + 0x400);
 
 const Descriptor = extern struct { flags: u32, buffer: u32 };
 
@@ -42,7 +44,7 @@ const rx_first = 1;
 var rx_buffers: [rx_count][max_frame]u8 align(4) = undefined;
 var eth: Interface = .{ .name = "e0", .transmit = transmit };
 
-pub fn init(gpa: std.mem.Allocator) !void {
+pub fn init(gpa: std.mem.Allocator, io: Io) !void {
     registers[reg.moder] = moder.reset;
     registers[reg.moder] = 0;
     registers[reg.tx_bd_num] = rx_first;
@@ -59,7 +61,8 @@ pub fn init(gpa: std.mem.Allocator) !void {
     try eth.add(mac, null);
     eth.setLinkUp();
     eth.startDhcp();
-    _ = try rtos.spawn(gpa, receive, .{}, .{ .stack_size = 4096 });
+    // Not `io.concurrent`, which would give it a full `task_stack_size`.
+    _ = try rtos.spawn(gpa, receive, .{io}, .{ .stack_size = 4096 });
 }
 
 pub fn interface() *Interface {
@@ -70,13 +73,13 @@ fn rxFlags(i: usize) u32 {
     return @as(u32, flag.empty) | @as(u32, if (i == rx_count - 1) flag.wrap else 0);
 }
 
-fn receive() void {
+fn receive(io: Io) void {
     var i: usize = 0;
     while (true) {
         const descriptor = &descriptors[rx_first + i];
         const flags = descriptor.flags;
         if (flags & flag.empty != 0) {
-            rtos.sleep(.from_ms(1));
+            io.sleep(.fromMilliseconds(1), .awake) catch return;
             continue;
         }
         // QEMU appends a zeroed frame check sequence.

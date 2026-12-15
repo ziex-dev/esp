@@ -3,10 +3,39 @@ const microzig = @import("microzig");
 
 const MicroBuild = microzig.MicroBuild(.{ .esp = true });
 
+/// Chips MicroZig supports. src/chip.zig follows the target chosen here.
+pub const Chip = enum {
+    esp32_c3,
+
+    fn target(chip: Chip, mb: *MicroBuild) *const microzig.Target {
+        return switch (chip) {
+            .esp32_c3 => mb.ports.esp.chips.esp32_c3_direct_boot,
+        };
+    }
+
+    fn ldDir(chip: Chip) []const u8 {
+        return @tagName(chip);
+    }
+
+    /// esptool's and QEMU's name for it.
+    fn espName(chip: Chip) []const u8 {
+        return switch (chip) {
+            .esp32_c3 => "esp32c3",
+        };
+    }
+
+    fn flashSize(chip: Chip) u32 {
+        return switch (chip) {
+            .esp32_c3 => 4 * 1024 * 1024,
+        };
+    }
+};
+
 pub const Options = struct {
     root_source_file: std.Build.LazyPath,
+    chip: Chip = .esp32_c3,
     name: []const u8 = "firmware",
-    /// Defaults to `.small`, or `.debug` with `-Ddebug`, which doesn't fit the 4 MiB flash.
+    /// Defaults to `.small`, or `.debug` with `-Ddebug`, which doesn't fit a 4 MiB flash.
     optimize: ?std.lang.Optimize = null,
     /// Build for Espressif's QEMU rather than a board. Defaults to `-Dqemu`.
     qemu: ?bool = null,
@@ -20,6 +49,7 @@ pub const Firmware = struct {
     exe: *std.Build.Step.Compile,
     /// The `esp` module, for other modules that import it.
     module: *std.Build.Module,
+    chip: Chip,
     qemu: bool,
 
     /// Wraps the app's root in src/start.zig and adds the install, `esp` and `qemu`
@@ -43,12 +73,13 @@ pub const Firmware = struct {
         const b = fw.b;
         const image = b.addRunArtifact(tools(b, fw.dep.path("build/tools.zig")));
         image.addArg("flash-image");
+        image.addArg(b.fmt("{d}", .{fw.chip.flashSize()}));
         image.addFileArg(fw.firmware.get_emitted_bin(null));
         const flash = image.addOutputFileArg2("flash.bin", .{});
         const install_flash = b.addInstallFile(flash, b.fmt("firmware/{s}-flash.bin", .{fw.exe.name}));
         b.getInstallStep().dependOn(&install_flash.step);
 
-        const run = b.addSystemCommand(&.{ "qemu-system-riscv32", "-nographic", "-icount", "3", "-machine", "esp32c3", "-drive" });
+        const run = b.addSystemCommand(&.{ "qemu-system-riscv32", "-nographic", "-icount", "3", "-machine", fw.chip.espName(), "-drive" });
         run.addPrefixedFileArg("if=mtd,format=raw,file=", flash);
         run.addPassthruArgs();
         run.stdio = .inherit;
@@ -61,7 +92,7 @@ pub const Firmware = struct {
         const port = b.option([]const u8, "port", "Serial port (default: esptool picks)");
         const run = b.addSystemCommand(&.{ b.graph.zig_exe, "build", "esptool", "--build-file" });
         run.addFileArg(fw.dep.path("build.zig"));
-        run.addArg("--");
+        run.addArgs(&.{ "--", fw.chip.espName() });
         run.addFileArg(fw.firmware.get_emitted_bin(null));
         if (port) |p| run.addArgs(&.{ "--port", p });
         run.addPassthruArgs();
@@ -73,7 +104,7 @@ pub const Firmware = struct {
 /// Null until the build runner has fetched MicroZig's lazy dependencies.
 pub fn init(b: *std.Build, options: Options) ?Firmware {
     const dep = b.dependencyFromBuildZig(@This(), .{});
-    const debug = b.option(bool, "debug", "Debug build (larger than the 4 MiB flash)") orelse false;
+    const debug = b.option(bool, "debug", "Debug build (larger than a 4 MiB flash)") orelse false;
     const optimize = options.optimize orelse if (debug) std.lang.Optimize.debug else .small;
     const qemu = options.qemu orelse b.option(bool, "qemu", "Build for Espressif's QEMU rather than a board") orelse false;
 
@@ -82,10 +113,10 @@ pub fn init(b: *std.Build, options: Options) ?Firmware {
     const port = mz_dep.builder.dependency("port/espressif/esp", .{});
     const firmware = mb.add_firmware(.{
         .name = options.name,
-        .target = mb.ports.esp.chips.esp32_c3_direct_boot,
+        .target = options.chip.target(mb),
         .optimize = optimize,
         .root_source_file = options.root_source_file,
-        .linker_script = .{ .generate = .memory_regions, .file = directBootScript(b, dep, port) },
+        .linker_script = .{ .generate = .memory_regions, .file = directBootScript(b, dep, port, options.chip) },
     });
 
     const target = b.resolveTargetQuery(firmware.target.zig_target);
@@ -131,6 +162,7 @@ pub fn init(b: *std.Build, options: Options) ?Firmware {
         .firmware = firmware,
         .exe = firmware.exe,
         .module = module,
+        .chip = options.chip,
         .qemu = qemu,
     };
 }
@@ -192,10 +224,10 @@ fn littlefs(
 
 /// The port's direct-boot script, with ld/direct_boot.ld's sections in place of its
 /// own: they align `.rodata` to 64 bytes rather than 8.
-fn directBootScript(b: *std.Build, dep: *std.Build.Dependency, port: *std.Build.Dependency) std.Build.LazyPath {
+fn directBootScript(b: *std.Build, dep: *std.Build.Dependency, port: *std.Build.Dependency, chip: Chip) std.Build.LazyPath {
     const cat = b.addRunArtifact(port.artifact("cat"));
     cat.addFileArg(dep.path("ld/direct_boot.ld"));
-    cat.addFileArg(port.path("ld/esp32_c3/common_sections.ld"));
-    cat.addFileArg(port.path("ld/esp32_c3/rom_functions.ld"));
+    cat.addFileArg(port.path(b.fmt("ld/{s}/common_sections.ld", .{chip.ldDir()})));
+    cat.addFileArg(port.path(b.fmt("ld/{s}/rom_functions.ld", .{chip.ldDir()})));
     return cat.addOutputFileArg2("direct_boot.ld", .{});
 }

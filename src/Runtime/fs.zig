@@ -6,7 +6,7 @@ const rtos = hal.rtos;
 const c = @import("lfs");
 
 const writeSplat = @import("../Runtime.zig").writeSplat;
-const Usage = @import("../stats.zig").Usage;
+const Usage = @import("../usage.zig").Usage;
 const options = @import("../esp.zig").options;
 
 const cache_size = 256;
@@ -590,10 +590,10 @@ export fn strcspn(s: [*:0]const u8, reject: [*:0]const u8) usize {
     return n;
 }
 
-/// The 4 MiB SPI flash, through the ROM's functions. They run from RAM with interrupts
+/// The SPI flash, through the ROM's functions. They run from RAM with interrupts
 /// off: while the flash is busy it can't feed the code cache.
 pub const flash = struct {
-    pub const size = 4 * 1024 * 1024;
+    pub const size = @import("../chip.zig").flash_size;
     pub const sector_size = 4096;
 
     /// `offset`, `buf.ptr` and `buf.len` must be 4-byte aligned.

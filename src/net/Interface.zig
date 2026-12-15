@@ -1,12 +1,9 @@
-//! A network interface bridged to lwIP: frames come in through `input` and go out
-//! through `transmit`.
+/// A network interface bridged to lwIP: frames come in through `input` and go out through `transmit`.
 const Interface = @This();
 
 const std = @import("std");
-const rtos = @import("microzig").hal.rtos;
+const Io = std.Io;
 const c = @import("lwip").c;
-
-const esp = @import("../esp.zig");
 
 netif: c.netif = undefined,
 name: *const [2]u8,
@@ -51,12 +48,20 @@ pub fn ip4(self: *const Interface) u32 {
     return self.netif.ip_addr.u_addr.ip4.addr;
 }
 
-pub fn waitForAddress(self: *const Interface, timeout_ms: u32) error{Timeout}!void {
-    const deadline = esp.micros() + @as(u64, timeout_ms) * std.time.us_per_ms;
+pub const WaitError = Io.Timeout.Error || Io.Cancelable;
+
+pub fn waitForAddress(self: *const Interface, io: Io, timeout: Io.Timeout) WaitError!void {
+    const deadline = timeout.toDeadline(io);
     while (self.ip4() == 0) {
-        if (esp.micros() > deadline) return error.Timeout;
-        rtos.sleep(.from_ms(100));
+        if (expired(io, deadline)) return error.Timeout;
+        try io.sleep(.fromMilliseconds(100), .awake);
     }
+}
+
+/// Whether a deadline from `Io.Timeout.toDeadline` has passed.
+pub fn expired(io: Io, deadline: Io.Timeout) bool {
+    const left = deadline.toDurationFromNow(io) orelse return false;
+    return left.raw.nanoseconds <= 0;
 }
 
 /// Dotted, in a buffer lwIP shares between calls.

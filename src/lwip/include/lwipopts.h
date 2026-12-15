@@ -18,7 +18,7 @@
 #define LWIP_ICMP LWIP_IPV4
 #define LWIP_DNS LWIP_UDP
 
-// `read_timeout_ms` and `write_timeout_ms` in esp.Options.
+// `read_timeout` and `write_timeout` in esp.Options.
 #define LWIP_SO_RCVTIMEO        1
 #define LWIP_SO_SNDTIMEO        1
 

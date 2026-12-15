@@ -8,9 +8,9 @@ pub const ethernet = @import("net/ethernet.zig");
 pub const wifi = @import("net/wifi.zig");
 
 /// Starts lwIP and the machine's interface.
-pub fn init(gpa: std.mem.Allocator) !void {
+pub fn init(gpa: std.mem.Allocator, io: std.Io) !void {
     c.tcpip_init(null, null);
-    if (esp.qemu) try ethernet.init(gpa) else try wifi.init(gpa);
+    if (esp.qemu) try ethernet.init(gpa, io) else try wifi.init(gpa, io);
 }
 
 /// A DHCP server for an interface with a static `/24` address, such as Wi-Fi's access
@@ -20,7 +20,7 @@ pub const dhcp = struct {
     pub const Options = struct {
         /// The portal's URL, such as "http://192.168.4.1/".
         captive_portal: ?[]const u8 = null,
-        lease_s: u32 = 3600,
+        lease: std.Io.Duration = .fromSeconds(3600),
     };
 
     const first_lease = 10;
@@ -88,7 +88,7 @@ pub const dhcp = struct {
         try w.writeAll(&.{ option.server, 4 });
         try w.writeAll(&server);
         try w.writeAll(&.{ option.lease_time, 4 });
-        try w.writeInt(u32, options.lease_s, .big);
+        try w.writeInt(u32, @intCast(options.lease.toSeconds()), .big);
         try w.writeAll(&.{ option.subnet_mask, 4, 255, 255, 255, 0 });
         try w.writeAll(&.{ option.router, 4 });
         try w.writeAll(&server);

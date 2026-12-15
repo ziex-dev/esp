@@ -1,6 +1,7 @@
 //! Wi-Fi on MicroZig's radio driver, bridged to lwIP: a station that joins a network,
 //! and an open access point beside it.
 const std = @import("std");
+const Io = std.Io;
 const hal = @import("microzig").hal;
 const rtos = hal.rtos;
 const radio = hal.radio;
@@ -32,7 +33,7 @@ pub const Network = struct {
     }
 };
 
-pub const ConnectError = error{ NotFound, WrongPassword, Timeout } || radio.wifi.ConfigError;
+pub const ConnectError = error{ NotFound, WrongPassword, Timeout } || radio.wifi.ConfigError || Io.Cancelable;
 
 var networks_buf: [12]Network = undefined;
 var joined_buf: [max_ssid_len]u8 = undefined;
@@ -43,7 +44,7 @@ var access_point_config: ?radio.wifi.Config.AccessPoint = null;
 /// Why the station last lost or failed to get a connection.
 var last_reason: std.atomic.Value(u16) = .init(0);
 
-pub fn init(gpa: std.mem.Allocator) !void {
+pub fn init(gpa: std.mem.Allocator, io: Io) !void {
     // Frame buffers are ~1.6 KiB each: the driver's defaults would take the app's RAM.
     try radio.wifi.init(gpa, .{
         .static_rx_buf_num = 5,
@@ -55,13 +56,13 @@ pub fn init(gpa: std.mem.Allocator) !void {
     sta.startDhcp();
     try radio.wifi.apply(.{ .sta = .{ .ssid = "" } });
     try radio.wifi.start();
-    while (!radio.wifi.get_sta_state().is_started()) rtos.sleep(.from_ms(100));
+    while (!radio.wifi.get_sta_state().is_started()) try io.sleep(.fromMilliseconds(100), .awake);
     try scan();
 }
 
 /// Joins `network` and waits for an address from DHCP. With the access point up, it
 /// moves to the network's channel, and its devices may drop off for a moment.
-pub fn connect(network: []const u8, password: []const u8, timeout_ms: u32) ConnectError!void {
+pub fn connect(io: Io, network: []const u8, password: []const u8, timeout: Io.Timeout) ConnectError!void {
     var auth: radio.wifi.AuthMethod = if (password.len == 0) .none else .wpa2_personal;
     for (networks) |*n| {
         if (std.mem.eql(u8, n.ssid(), network)) auth = n.auth;
@@ -71,27 +72,26 @@ pub fn connect(network: []const u8, password: []const u8, timeout_ms: u32) Conne
     last_reason.store(0, .monotonic);
     errdefer radio.wifi.disconnect() catch {};
 
-    const deadline = esp.micros() + @as(u64, timeout_ms) * std.time.us_per_ms;
+    const deadline = timeout.toDeadline(io);
     while (radio.wifi.get_sta_state() != .connected) {
-        if (esp.micros() > deadline) return failure();
+        if (Interface.expired(io, deadline)) return failure();
         try radio.wifi.connect();
         for (0..50) |_| {
             if (radio.wifi.get_sta_state() == .connected) break;
-            rtos.sleep(.from_ms(100));
+            try io.sleep(.fromMilliseconds(100), .awake);
         }
         if (failure() == error.WrongPassword) return error.WrongPassword;
     }
     sta.setLinkUp();
-    const left_us = deadline -| esp.micros();
-    try sta.waitForAddress(@intCast(left_us / std.time.us_per_ms));
+    try sta.waitForAddress(io, deadline);
     joined_len = @intCast(@min(network.len, max_ssid_len));
     @memcpy(joined_buf[0..joined_len], network[0..joined_len]);
 }
 
 /// Rejoins after losing the network, such as when the router restarts.
-pub fn stayConnected() void {
+pub fn stayConnected(io: Io) void {
     while (true) {
-        rtos.sleep(.from_ms(5000));
+        io.sleep(.fromSeconds(5), .awake) catch return;
         if (radio.wifi.get_sta_state() == .connected) continue;
         log.info("reconnecting to `{s}`", .{joined()});
         radio.wifi.connect() catch {};

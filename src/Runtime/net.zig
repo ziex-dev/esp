@@ -117,8 +117,8 @@ pub fn accept(_: ?*anyopaque, server: net.Socket.Handle, _: net.Server.AcceptOpt
         else => return error.SocketNotListening,
     }
     const accepted = conn.?;
-    if (options.read_timeout_ms) |ms| accepted.recv_timeout = @intCast(ms);
-    if (options.write_timeout_ms) |ms| accepted.send_timeout = @intCast(ms);
+    if (options.read_timeout) |d| accepted.recv_timeout = @intCast(d.toMilliseconds());
+    if (options.write_timeout) |d| accepted.send_timeout = @intCast(d.toMilliseconds());
     noDelay(accepted);
     var ip: c.ip_addr_t = std.mem.zeroes(c.ip_addr_t);
     var port: u16 = 0;

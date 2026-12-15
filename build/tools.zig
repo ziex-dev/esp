@@ -1,26 +1,24 @@
 //! Host tools for build.zig:
 //!
-//!     tools esptool <esptool> <firmware.bin> [esptool args]
-//!     tools flash-image <firmware.bin> <flash.bin>
+//!     tools esptool <esptool> <chip> <firmware.bin> [esptool args]
+//!     tools flash-image <flash size> <firmware.bin> <flash.bin>
 const std = @import("std");
-
-const flash_size = 4 * 1024 * 1024;
 
 pub fn main(init: std.process.Init) !void {
     const arena = init.arena.allocator();
     const args = try init.minimal.args.toSlice(arena);
-    if (args.len < 4) return error.Usage;
+    if (args.len < 5) return error.Usage;
     const Command = enum { esptool, @"flash-image" };
     switch (std.meta.stringToEnum(Command, args[1]) orelse return error.Usage) {
-        .esptool => try esptool(init.io, arena, args[2], args[3], args[4..]),
-        .@"flash-image" => try flashImage(init.io, arena, args[2], args[3]),
+        .esptool => try esptool(init.io, arena, args[2], args[3], args[4], args[5..]),
+        .@"flash-image" => try flashImage(init.io, arena, try std.fmt.parseInt(usize, args[2], 10), args[3], args[4]),
     }
 }
 
-/// Runs esptool for the ESP32-C3, with `flash` standing for writing the firmware.
-fn esptool(io: std.Io, arena: std.mem.Allocator, exe: []const u8, firmware: []const u8, args: []const [:0]const u8) !void {
+/// Runs esptool for `chip`, with `flash` standing for writing the firmware.
+fn esptool(io: std.Io, arena: std.mem.Allocator, exe: []const u8, chip: []const u8, firmware: []const u8, args: []const [:0]const u8) !void {
     var argv: std.ArrayList([]const u8) = .empty;
-    try argv.appendSlice(arena, &.{ exe, "--chip", "esp32c3" });
+    try argv.appendSlice(arena, &.{ exe, "--chip", chip });
     for (args) |arg| {
         if (std.mem.eql(u8, arg, "flash")) {
             try argv.appendSlice(arena, &.{ "--baud", "460800", "--after", "hard-reset", "write-flash", "0x0", firmware });
@@ -33,8 +31,8 @@ fn esptool(io: std.Io, arena: std.mem.Allocator, exe: []const u8, firmware: []co
     });
 }
 
-/// Lays the firmware over 4 MiB of erased flash, the size QEMU's ESP32-C3 takes.
-fn flashImage(io: std.Io, arena: std.mem.Allocator, firmware_path: []const u8, flash_path: []const u8) !void {
+/// Lays the firmware over erased flash, for QEMU.
+fn flashImage(io: std.Io, arena: std.mem.Allocator, flash_size: usize, firmware_path: []const u8, flash_path: []const u8) !void {
     const cwd = std.Io.Dir.cwd();
     const firmware = try cwd.readFileAlloc(io, firmware_path, arena, .limited(flash_size + 1));
     if (firmware.len > flash_size) return error.FirmwareTooLarge;

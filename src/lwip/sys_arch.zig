@@ -45,8 +45,9 @@ export fn lwip_assert(msg: [*c]const u8, file: [*c]const u8, line: c_int) void {
     @panic("lwip assert");
 }
 
+/// Wraps after ~49 days, which lwIP expects.
 export fn sys_now() u32 {
-    return @truncate(esp.micros() / std.time.us_per_ms);
+    return @truncate(hal.time.get_time_since_boot().to_us() / std.time.us_per_ms);
 }
 
 export fn sys_init() void {}

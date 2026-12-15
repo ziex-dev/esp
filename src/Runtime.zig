@@ -274,7 +274,7 @@ fn futexWait(userdata: ?*anyopaque, ptr: *const u32, expected: u32, _: Io.Timeou
 /// Polls: futex waits may return spuriously, so callers recheck.
 fn futexWaitUncancelable(_: ?*anyopaque, ptr: *const u32, expected: u32) void {
     if (@atomicLoad(u32, ptr, .acquire) != expected) return;
-    c.sys_msleep(1);
+    hal.rtos.sleep(poll_interval);
 }
 
 fn futexWake(_: ?*anyopaque, _: *const u32, _: u32) void {}
@@ -314,7 +314,7 @@ fn batchAwaitConcurrent(userdata: ?*anyopaque, batch: *Io.Batch, timeout: Io.Tim
         }
         if (batch.completed.head != .none) return;
         if (deadline) |d| if (d.durationFromNow(self.io()).raw.nanoseconds <= 0) return error.Timeout;
-        c.sys_msleep(1);
+        hal.rtos.sleep(poll_interval);
     }
 }
 
@@ -340,29 +340,39 @@ fn batchCancel(_: ?*anyopaque, _: *Io.Batch) void {}
 
 // Time and randomness
 
+const poll_interval: hal.rtos.Duration = .from_ticks(1);
+
+/// Every clock is time since boot, from the 64-bit system timer, so none wraps.
+fn sinceBoot() Io.Timestamp {
+    return .fromNanoseconds(@as(i96, hal.time.get_time_since_boot().to_us()) * std.time.ns_per_us);
+}
+
 fn now(_: ?*anyopaque, clock: Io.Clock) Io.Timestamp {
     return switch (clock) {
-        .real, .awake, .boot => .{ .nanoseconds = @as(i96, c.sys_now()) * std.time.ns_per_ms },
+        .real, .awake, .boot => sinceBoot(),
         .cpu_process, .cpu_thread => .zero,
     };
 }
 
 fn clockResolution(_: ?*anyopaque, clock: Io.Clock) Io.Clock.ResolutionError!Io.Duration {
     return switch (clock) {
-        .real, .awake, .boot => .{ .nanoseconds = std.time.ns_per_ms },
+        .real, .awake, .boot => .fromMicroseconds(1),
         .cpu_process, .cpu_thread => error.ClockUnavailable,
     };
 }
 
+/// Rounded up to whole RTOS ticks.
 fn sleep(userdata: ?*anyopaque, timeout: Io.Timeout) Io.Cancelable!void {
+    const max_step = std.math.maxInt(u32);
     const d = timeout.toDurationFromNow(from(userdata).io()) orelse {
-        while (true) c.sys_msleep(std.math.maxInt(u16));
+        while (true) hal.rtos.sleep(.from_ticks(max_step));
     };
-    var ms = std.math.divCeil(i96, @max(0, d.raw.nanoseconds), std.time.ns_per_ms) catch unreachable;
-    while (ms > 0) {
-        const step: u32 = @intCast(@min(ms, std.math.maxInt(u16)));
-        c.sys_msleep(step);
-        ms -= step;
+    const us_per_tick = hal.rtos.Duration.us_per_tick;
+    var ticks = std.math.divCeil(i64, @max(0, d.raw.toMicroseconds()), us_per_tick) catch unreachable;
+    while (ticks > 0) {
+        const step: u32 = @intCast(@min(ticks, max_step));
+        hal.rtos.sleep(.from_ticks(step));
+        ticks -= step;
     }
 }
 
@@ -399,7 +409,7 @@ pub fn log(
         .default => ": ",
         else => " (" ++ @tagName(scope) ++ "): ",
     };
-    const us = esp.micros();
+    const us: u64 = @intCast(sinceBoot().toMicroseconds());
     var buf: [128]u8 = undefined;
     var w: Io.Writer = .{ .buffer = &buf, .vtable = &.{ .drain = logDrain } };
     w.print(prefix ++ format ++ "\r\n", .{ us / std.time.us_per_s, us % std.time.us_per_s } ++ args) catch {};
